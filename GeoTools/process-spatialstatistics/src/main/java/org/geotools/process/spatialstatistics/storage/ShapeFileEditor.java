@@ -25,6 +25,10 @@ import java.net.MalformedURLException;
 import java.net.URI;
 import java.nio.channels.FileChannel;
 import java.nio.charset.Charset;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Calendar;
@@ -191,6 +195,36 @@ public class ShapeFileEditor extends AbstractEditor {
 
     public boolean removeField(File dbfSource, File dbfDest, String[] fields) throws IOException,
             DbaseFileException {
+        Path source = dbfSource.toPath();
+        Path destination = dbfDest.toPath();
+
+        if (Files.exists(destination) && Files.isSameFile(source, destination)) {
+            // The reader only buffers one record. Do not truncate the file it is still reading.
+            Path target = destination.toRealPath();
+            Path staged = Files.createTempFile(target.getParent(), ".opengxt-", ".dbf");
+            try {
+                boolean updated = writeWithoutFields(dbfSource, staged.toFile(), fields);
+                if (updated) {
+                    PosixFileAttributeView targetAttributes = Files.getFileAttributeView(target,
+                            PosixFileAttributeView.class);
+                    if (targetAttributes != null) {
+                        Files.setPosixFilePermissions(staged,
+                                targetAttributes.readAttributes().permissions());
+                    }
+                    Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE,
+                            StandardCopyOption.REPLACE_EXISTING);
+                }
+                return updated;
+            } finally {
+                Files.deleteIfExists(staged);
+            }
+        }
+
+        return writeWithoutFields(dbfSource, dbfDest, fields);
+    }
+
+    private boolean writeWithoutFields(File dbfSource, File dbfDest, String[] fields)
+            throws IOException {
         DbaseFileReader reader = getReader(dbfSource);
         DbaseFileHeader writerHeader = modifyDbaseHeader(reader.getHeader(), fields);
 
